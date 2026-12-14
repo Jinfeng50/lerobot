@@ -77,7 +77,7 @@ def _inference_identity(cfg: ServerConfig, policy_cfg: PreTrainedConfig) -> dict
     policy.pop("pretrained_path", None)
     policy.pop("device", None)
     uses_rtc = any(mode != ExecutionMode.CHUNK for mode in cfg.execution.supported_modes)
-    return {
+    identity = {
         "policy": policy,
         "semantics": cfg.semantics,
         "robot_type": cfg.robot_type,
@@ -94,6 +94,14 @@ def _inference_identity(cfg: ServerConfig, policy_cfg: PreTrainedConfig) -> dict
             "max_output_chars": cfg.language.max_output_chars,
         },
     }
+
+    # Both enabled is the server default. Preserve its historical pin, but record
+    # any other effective combination, including inherited settings (tf32=None).
+    matmul_tf32 = torch.backends.cuda.matmul.allow_tf32
+    cudnn_tf32 = torch.backends.cudnn.allow_tf32
+    if not (matmul_tf32 and cudnn_tf32):
+        identity["tf32"] = {"matmul": matmul_tf32, "cudnn": cudnn_tf32}
+    return identity
 
 
 def _subtask_prompt_unavailable_reason(runner: PolicyRunner) -> str | None:

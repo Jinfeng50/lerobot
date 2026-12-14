@@ -68,6 +68,34 @@ def test_server_loads_saved_act_and_processors_warms_and_resets(deployment):
     assert debug_identity == identity, "console verbosity must not invalidate a pinned artifact"
 
 
+def test_artifact_pin_reflects_effective_tf32_flags(deployment, restore_torch_backend_flags):
+    def pin(tf32):
+        return serving.load_deployment(replace(deployment, model=replace(deployment.model, tf32=tf32)))[1]
+
+    enabled = pin(True)
+    disabled = pin(False)
+    assert enabled != disabled
+    assert pin(None) == disabled
+
+    torch.backends.cuda.matmul.allow_tf32 = True
+    matmul_only = pin(None)
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cudnn.allow_tf32 = True
+    cudnn_only = pin(None)
+    assert len({enabled, disabled, matmul_only, cudnn_only}) == 4
+
+    torch.backends.cuda.matmul.allow_tf32 = True
+    assert pin(None) == enabled
+
+
+def test_default_tf32_pin_preserves_existing_digest(deployment, restore_torch_backend_flags):
+    cfg = replace(deployment, model=replace(deployment.model, tf32=True))
+    runner, pin = serving.load_deployment(cfg)
+    semantics = serving._inference_identity(cfg, runner.policy.config)
+    assert "tf32" not in semantics, "the historical pin payload has no TF32 key"
+    assert pin == serving.artifact_identity({"checkpoint": Path(cfg.model.repo_or_path)}, semantics)
+
+
 def test_identical_checkpoint_pin_survives_host_path_and_transport_changes(deployment, tmp_path):
     _, original = serving.load_deployment(deployment)
     destination = tmp_path / "other-host-cache" / "checkpoint"
